@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Приключения Алиски</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Welcome screen -->
+    <section id="screen-start" class="overlay-screen start-screen">
+      <h1 class="start-title">Приключения Алиски ✨</h1>
+      <p class="start-sub">Ходи по комнате, собери букет в саду, посчитай за столом или собери свой букет у вазы на тумбе!</p>
+      <button id="btn-start" class="big-btn start-btn" type="button">Играть! 🎮</button>
+    </section>
+
+    <!-- 3D world canvas -->
+    <div id="game3d-container"></div>
+
+    <!-- Elvis on bed (HTML sprite — надёжно виден в браузере) -->
+    <img id="elvis-bed-cat" class="elvis-bed-cat hidden" src="assets/elvis-cat.png?v=3" alt="Элвис">
+
+    <!-- HUD -->
+    <header class="hud">
+      <div class="stars-display" aria-label="Звёздочки">
+        <span class="star-icon">⭐</span>
+        <span id="stars-count">0</span>
+      </div>
+      <button id="sound-toggle" class="icon-btn" aria-label="Звук">🔊</button>
+    </header>
+
+    <!-- On-screen D-pad + WASD -->
+    <div id="dpad" class="dpad" aria-label="Управление">
+      <button class="dpad-btn dpad-up" data-dir="up" type="button"><span class="dpad-key">W</span><span class="dpad-arrow">⬆</span></button>
+      <button class="dpad-btn dpad-left" data-dir="left" type="button"><span class="dpad-key">A</span><span class="dpad-arrow">⬅</span></button>
+      <button class="dpad-btn dpad-right" data-dir="right" type="button"><span class="dpad-key">D</span><span class="dpad-arrow">➡</span></button>
+      <button class="dpad-btn dpad-down" data-dir="down" type="button"><span class="dpad-key">S</span><span class="dpad-arrow">⬇</span></button>
+    </div>
+
+    <!-- Controls hint -->
+    <div id="controls-hint" class="controls-hint">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> или стрелки — ходить</span>
+    </div>
+
+    <!-- Location label -->
+    <div id="location-label" class="location-label">🏠 Комната Алиски</div>
+
+    <!-- Free garden bouquet -->
+    <div id="free-garden-hud" class="free-garden-hud hidden">
+      <p class="free-garden-hud-title">🏺 Свободный букет</p>
+      <p class="free-garden-hud-text">Собрано: <b id="free-bouquet-count">0</b> цветов</p>
+      <p class="free-garden-hud-hint">Сходи к 🏠 — унести букет в вазу</p>
+    </div>
+
+    <!-- Garden bouquet progress -->
+    <div id="bouquet-hud" class="bouquet-hud hidden">
+      <p class="bouquet-hud-title">🎯 Собери букет</p>
+      <div class="bouquet-hud-rows">
+        <span class="bouquet-row">🌼 Ромашки <b id="count-daisy">0</b>/3</span>
+        <span class="bouquet-row">🌷 Тюльпаны <b id="count-tulip">0</b>/2</span>
+        <span class="bouquet-row">🌻 Подсолнух <b id="count-sunflower">0</b>/1</span>
+      </div>
+    </div>
+
+    <!-- Interaction prompt -->
+    <button id="interact-prompt" class="interact-prompt hidden" type="button"></button>
+
+    <!-- Bouquet complete -->
+    <div id="bouquet-complete" class="bouquet-complete-overlay hidden">
+      <p class="celebration">Какой красивый букет! 🌸</p>
+      <button id="btn-gift" class="big-btn">Подарить букет 💐</button>
+    </div>
+
+    <!-- Wardrobe overlay -->
+    <section id="screen-wardrobe" class="overlay-screen hidden">
+      <button class="back-btn" data-back="world">← Назад</button>
+      <h1 class="screen-title">👗 Гардероб</h1>
+      <div class="wardrobe-layout">
+        <div id="wardrobe-preview" class="wardrobe-3d-preview">
+          <div id="wardrobe-3d-canvas" aria-label="Алиска"></div>
+          <p class="wardrobe-name">Алиска</p>
+        </div>
+        <div class="wardrobe-tabs">
+          <button class="tab-btn active" data-tab="hats">Шапки</button>
+          <button class="tab-btn" data-tab="accessories">Аксессуары</button>
+        </div>
+        <div id="items-hats" class="items-grid tab-panel active"></div>
+        <div id="items-accessories" class="items-grid tab-panel"></div>
+      </div>
+    </section>
+
+    <!-- Counting game -->
+    <section id="screen-counting" class="overlay-screen hidden">
+      <button id="btn-counting-home" class="back-btn" type="button">← В комнату</button>
+      <div id="counting-play">
+        <h1 class="screen-title">🔢 Сосчитай!</h1>
+        <p id="counting-progress" class="counting-progress">Задача 1 из 20</p>
+        <p id="counting-prompt" class="counting-prompt">Сосчитай яблочки:</p>
+        <div id="counting-items" class="counting-items" aria-label="Предметы для подсчёта"></div>
+        <div class="counting-answer-row">
+          <label for="counting-input">Ответ:</label>
+          <input id="counting-input" type="text" inputmode="numeric" maxlength="2" autocomplete="off">
+          <button id="counting-submit" class="big-btn counting-submit-btn" type="button">Проверить</button>
+        </div>
+        <div id="counting-feedback" class="counting-feedback hidden" role="status"></div>
+      </div>
+      <div id="counting-complete" class="counting-complete hidden">
+        <p class="celebration">Все задачки решены! 🎉</p>
+        <p class="counting-complete-sub">Ты отлично считаешь!</p>
+        <button id="btn-counting-done-home" class="big-btn" type="button">В комнату 🏠</button>
+      </div>
+    </section>
+
+    <!-- Gift overlay -->
+    <section id="screen-gift" class="overlay-screen hidden">
+      <h1 class="screen-title">Кому подарить?</h1>
+      <div class="gift-grid">
+        <button class="gift-card" data-member="mom">
+          <img src="assets/family/mom-nastya.png?v=2" alt="Мама Настя"
+               onerror="this.onerror=null;this.src='assets/family/mom-nastya.svg'">
+          <span>Мама Настя</span>
+        </button>
+        <button class="gift-card" data-member="dad">
+          <img src="assets/family/dad-slava.png?v=2" alt="Папа Слава"
+               onerror="this.onerror=null;this.src='assets/family/dad-slava.svg'">
+          <span>Папа Слава</span>
+        </button>
+        <button class="gift-card" data-member="denka">
+          <img src="assets/family/denka.png?v=2" alt="Дэнька" class="gift-photo-wide"
+               onerror="this.onerror=null;this.src='assets/family/denka.svg'">
+          <span>Дэнька</span>
+        </button>
+        <button class="gift-card" data-member="elvis">
+          <img src="assets/family/elvis.png?v=2" alt="Элвис"
+               onerror="this.onerror=null;this.src='assets/family/elvis.svg'">
+          <span>Кот Элвис</span>
+        </button>
+      </div>
+      <div id="gift-reaction" class="gift-reaction hidden"></div>
+      <button id="btn-home-after-gift" class="big-btn hidden">В комнату 🏠</button>
+    </section>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/wardrobe.js"></script>
+  <script src="js/garden.js"></script>
+  <script src="js/free-garden.js"></script>
+  <script src="js/counting.js"></script>
+  <script src="js/engine3d.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
