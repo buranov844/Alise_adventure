@@ -1,8 +1,7 @@
-/* global THREE, gameState, renderItemEmoji, BOUQUET_GOALS, gardenCounts, bouquetReady, collectFlower3D, resetGarden, isBouquetComplete, updateGardenUI, playCollect, playClick, showToast, showOverlay, hideOverlay, freeBouquetSession, collectFreeFlower3D, enterFreeGarden, exitFreeGardenToHub, getBouquetListForDisplay, FREE_FLOWER_TYPES */
+/* global THREE, gameState, renderItemEmoji, getGardenGoals, gardenCounts, bouquetReady, collectFlower3D, initGardenSession, saveGardenToState, isBouquetComplete, updateGardenUI, playCollect, playClick, showToast, showOverlay, hideOverlay, freeBouquetSession, collectFreeFlower3D, enterFreeGarden, exitFreeGardenToHub, getBouquetListForDisplay, FREE_FLOWER_TYPES, openSwatGame, isSwatUnlocked, SWAT_UNLOCK_STARS, openRainbowGame, isRainbowUnlocked, RAINBOW_UNLOCK_STARS, openCloudGame, isCloudUnlocked, CLOUD_UNLOCK_STARS, openRocketGame, isRocketUnlocked, ROCKET_UNLOCK_STARS, startAmbient, stopAmbient, tickFootsteps, playFlowerCollect, playZoneJingle */
 
 const Game3D = {
-  // Лёгкий режим — быстрее на слабых видеокартах
-  PERF: { shadows: false, pixelRatioMax: 1.25, antialias: false },
+  PERF: { pixelRatioMax: 1, antialias: false },
 
   container: null,
   renderer: null,
@@ -24,9 +23,13 @@ const Game3D = {
   playerAngle: 0,
   targetAngle: 0,
   SPEED: 6,
+  BIKE_SPEED: 10.5,
+  onBike: false,
+  bikeGroup: null,
   BOUNDS: { minX: -9, maxX: 9, minZ: -9, maxZ: 9 },
   stick: { x: 0, z: 0 },
   particles: [],
+  _frame: 0,
   camOffset: new THREE.Vector3(0, 10, 11),
 
   init() {
@@ -34,8 +37,8 @@ const Game3D = {
     this.clock = new THREE.Clock();
 
     this.scene = new THREE.Scene();
-    this.scene.background = this.makeSkyTexture('#ffd7e7', '#fff8dc');
-    this.scene.fog = new THREE.Fog(0xffeadf, 24, 55);
+    this.scene.background = this.makeSkyTexture('#ffd7e7', '#fff8dc', { mid: '#fff0e8' });
+    this.scene.fog = new THREE.Fog(0xffeadf, 26, 58);
 
     const aspect = this.container.clientWidth / this.container.clientHeight;
     this.camera = new THREE.PerspectiveCamera(50, aspect, 0.1, 100);
@@ -48,12 +51,6 @@ const Game3D = {
     this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.PERF.pixelRatioMax));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
-    this.renderer.shadowMap.enabled = this.PERF.shadows;
-    if (this.PERF.shadows) {
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    }
     this.container.appendChild(this.renderer.domElement);
 
     this.createPlayer();
@@ -66,42 +63,93 @@ const Game3D = {
   },
 
   setupLights() {
-    const skyLight = new THREE.HemisphereLight(0xfff4e8, 0x708c68, 1.45);
+    // Pixar/Disney: мягкий тёплый ключ, прохладная подсветка, нежный контровой
+    const skyLight = new THREE.HemisphereLight(0xfff4ee, 0x88b888, 1.5);
     this.scene.add(skyLight);
+    this.hemiLight = skyLight;
 
-    const sun = new THREE.DirectionalLight(0xfff0d2, 2.0);
+    const sun = new THREE.DirectionalLight(0xfff0d8, 2.05);
     sun.position.set(8, 14, 6);
-    if (this.PERF.shadows) {
-      sun.castShadow = true;
-      sun.shadow.mapSize.set(512, 512);
-      sun.shadow.camera.near = 1;
-      sun.shadow.camera.far = 40;
-      sun.shadow.camera.left = -15;
-      sun.shadow.camera.right = 15;
-      sun.shadow.camera.top = 15;
-      sun.shadow.camera.bottom = -15;
-    }
     this.scene.add(sun);
+    this.sunLight = sun;
 
-    const fill = new THREE.DirectionalLight(0xb8d4ff, 0.65);
+    const fill = new THREE.DirectionalLight(0xc8dcff, 0.58);
     fill.position.set(-6, 8, -4);
     this.scene.add(fill);
+    this.fillLight = fill;
 
-    const rim = new THREE.DirectionalLight(0xffe0ec, 0.4);
+    const rim = new THREE.DirectionalLight(0xffd8ec, 0.38);
     rim.position.set(0, 5, -10);
     this.scene.add(rim);
+    this.rimLight = rim;
   },
 
-  makeSkyTexture(top, bottom) {
+  applyWorldAtmosphere(name) {
+    if (name === 'hub') {
+      this.hemiLight.color.set(0xfff4ea);
+      this.hemiLight.groundColor.set(0xc8a888);
+      this.hemiLight.intensity = 1.48;
+      this.sunLight.color.set(0xffe8c8);
+      this.sunLight.intensity = 1.9;
+      this.fillLight.color.set(0xffdce8);
+      this.fillLight.intensity = 0.42;
+      this.scene.fog = new THREE.Fog(0xffeadf, 28, 60);
+    } else if (name === 'garden') {
+      this.hemiLight.color.set(0xe8f4ff);
+      this.hemiLight.groundColor.set(0x68a878);
+      this.hemiLight.intensity = 1.58;
+      this.sunLight.color.set(0xfff4d8);
+      this.sunLight.intensity = 2.1;
+      this.fillLight.color.set(0xb8d8ff);
+      this.fillLight.intensity = 0.52;
+      this.scene.fog = new THREE.Fog(0xd8eedf, 30, 64);
+    } else if (name === 'free-garden') {
+      this.hemiLight.color.set(0xf0f8ff);
+      this.hemiLight.groundColor.set(0x70b080);
+      this.hemiLight.intensity = 1.62;
+      this.sunLight.color.set(0xfff8e0);
+      this.sunLight.intensity = 2.15;
+      this.fillLight.color.set(0xc8e8ff);
+      this.fillLight.intensity = 0.55;
+      this.scene.fog = new THREE.Fog(0xdaf0e4, 32, 66);
+    }
+  },
+
+  makeSkyTexture(top, bottom, options = {}) {
+    const { mid = null, sun = false } = options;
     const canvas = document.createElement('canvas');
-    canvas.width = 32;
+    canvas.width = 48;
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
     const gradient = ctx.createLinearGradient(0, 0, 0, 256);
     gradient.addColorStop(0, top);
+    if (mid) gradient.addColorStop(0.42, mid);
     gradient.addColorStop(1, bottom);
     ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 32, 256);
+    ctx.fillRect(0, 0, 48, 256);
+
+    if (sun) {
+      const sunGlow = ctx.createRadialGradient(34, 48, 2, 34, 48, 40);
+      sunGlow.addColorStop(0, 'rgba(255,252,240,0.95)');
+      sunGlow.addColorStop(0.3, 'rgba(255,235,190,0.55)');
+      sunGlow.addColorStop(0.6, 'rgba(255,220,160,0.15)');
+      sunGlow.addColorStop(1, 'rgba(255,220,160,0)');
+      ctx.fillStyle = sunGlow;
+      ctx.fillRect(0, 0, 48, 256);
+    }
+
+    for (let i = 0; i < (sun ? 5 : 3); i++) {
+      const cx = 8 + (i * 17) % 40;
+      const cy = 18 + (i * 31) % 90;
+      const cloud = ctx.createRadialGradient(cx, cy, 1, cx, cy, 11 + (i % 3) * 4);
+      cloud.addColorStop(0, 'rgba(255,255,255,0.42)');
+      cloud.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = cloud;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 12 + i * 2, 5 + i, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return texture;
@@ -116,28 +164,63 @@ const Game3D = {
     if (kind === 'wood') {
       ctx.fillStyle = '#e7c6a0';
       ctx.fillRect(0, 0, 256, 256);
-      for (let y = 0; y < 256; y += 32) {
-        ctx.fillStyle = y % 64 === 0 ? '#efd2ae' : '#dbb88f';
-        ctx.fillRect(0, y, 256, 30);
-        ctx.strokeStyle = 'rgba(119,72,43,.2)';
-        ctx.strokeRect(0, y, 256, 31);
-        const offset = y % 64 === 0 ? 90 : 20;
-        ctx.beginPath();
-        ctx.moveTo(offset, y);
-        ctx.lineTo(offset, y + 31);
-        ctx.stroke();
+      for (let y = 0; y < 256; y += 28) {
+        const light = y % 56 === 0;
+        ctx.fillStyle = light ? '#efd2ae' : '#dbb88f';
+        ctx.fillRect(0, y, 256, 26);
+        ctx.strokeStyle = light ? 'rgba(119,72,43,.18)' : 'rgba(100,68,40,.22)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(0, y, 256, 26);
       }
     } else if (kind === 'grass') {
-      ctx.fillStyle = '#80c878';
-      ctx.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 380; i++) {
+      const patchColors = ['#7ec878', '#8ed888', '#6eb868', '#98dc90'];
+      for (let py = 0; py < 256; py += 32) {
+        for (let px = 0; px < 256; px += 32) {
+          ctx.fillStyle = patchColors[(px + py) % patchColors.length];
+          ctx.fillRect(px, py, 32, 32);
+        }
+      }
+      for (let i = 0; i < 360; i++) {
         const x = Math.random() * 256;
         const y = Math.random() * 256;
-        ctx.strokeStyle = i % 3 === 0 ? '#5fae62' : '#a0dc83';
+        ctx.strokeStyle = i % 4 === 0 ? '#5a9a62' : '#b0dc98';
+        ctx.lineWidth = i % 5 === 0 ? 1.2 : 0.8;
         ctx.beginPath();
-        ctx.moveTo(x, y + 4);
+        ctx.moveTo(x, y + 5);
         ctx.lineTo(x + (Math.random() - 0.5) * 4, y);
         ctx.stroke();
+      }
+      for (let i = 0; i < 20; i++) {
+        ctx.fillStyle = ['#ffe08a', '#ffb8d0', '#ffffff'][i % 3];
+        ctx.beginPath();
+        ctx.arc(Math.random() * 256, Math.random() * 256, 1.2 + Math.random() * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (kind === 'rug') {
+      ctx.fillStyle = '#f498b8';
+      ctx.fillRect(0, 0, 256, 256);
+      const rg = ctx.createRadialGradient(128, 128, 20, 128, 128, 128);
+      rg.addColorStop(0, '#ffb8d0');
+      rg.addColorStop(0.55, '#f088a8');
+      rg.addColorStop(1, '#e87098');
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.strokeStyle = 'rgba(255,255,255,.35)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(128, 128, 108, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,240,248,.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(128, 128, 78, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 16; i++) {
+        const angle = (i / 16) * Math.PI * 2;
+        ctx.fillStyle = i % 2 ? '#ffe8f0' : '#ffc8dc';
+        ctx.beginPath();
+        ctx.arc(128 + Math.cos(angle) * 92, 128 + Math.sin(angle) * 92, 5, 0, Math.PI * 2);
+        ctx.fill();
       }
     } else if (kind === 'wallpaper') {
       ctx.fillStyle = '#e8dcc4';
@@ -171,6 +254,19 @@ const Game3D = {
         [128, 228, 8, '#f5c842', 0.2], [200, 244, 6, '#ffd966', 0.4],
       ];
       stars.forEach(([x, y, r, col, rot]) => drawStar(x, y, r, col, rot));
+    } else if (kind === 'path') {
+      ctx.fillStyle = '#d8bc98';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 4; col++) {
+          const ox = col * 64 + (row % 2) * 32;
+          const oy = row * 32;
+          ctx.fillStyle = (row + col) % 2 ? '#c8a880' : '#e8d0b0';
+          ctx.fillRect(ox + 4, oy + 4, 56, 24);
+          ctx.strokeStyle = 'rgba(120,88,52,.15)';
+          ctx.strokeRect(ox + 4, oy + 4, 56, 24);
+        }
+      }
     } else {
       ctx.fillStyle = '#ead3ab';
       ctx.fillRect(0, 0, 256, 256);
@@ -185,12 +281,27 @@ const Game3D = {
     const texture = new THREE.CanvasTexture(canvas);
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    if (this.renderer) {
+      texture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    }
     return texture;
   },
 
-  material(color, roughness = 0.72, metalness = 0) {
-    return new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  material(color, roughness = 0.65, metalness = 0, emissive = 0x000000, emissiveIntensity = 0) {
+    return new THREE.MeshStandardMaterial({
+      color, roughness, metalness, emissive, emissiveIntensity,
+    });
+  },
+
+  glowMat(color, emissiveIntensity = 0.1) {
+    const c = new THREE.Color(color);
+    return new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.62,
+      metalness: 0,
+      emissive: c,
+      emissiveIntensity,
+    });
   },
 
   pixarMat(color, roughness = 0.58, emissive = 0x000000, emissiveIntensity = 0) {
@@ -258,6 +369,7 @@ const Game3D = {
       lash.position.set(x - 0.04 + i * 0.026, y + 0.055, z + 0.05);
       bodyPivot.add(lash);
     }
+    return sclera;
   },
 
   buildAliseCharacter(rootGroup) {
@@ -268,20 +380,12 @@ const Game3D = {
     const hairShadow = this.pixarMat(0xd8a830, 0.85);
     const blouse = this.pixarMat(0xfffaf5, 0.68);
     const collarMat = this.pixarMat(0xffffff, 0.45);
-    const skirtMat = this.pixarMat(0x7a4898, 0.7);
+    const skirtMat = this.pixarMat(0x7a4898, 0.68, 0x6040a0, 0.06);
     const sockMat = this.pixarMat(0xb898d8, 0.72);
     const pinkBow = this.pixarMat(0xff8ec0, 0.55);
     const eyeBlue = this.pixarMat(0x3d8fd4, 0.4);
     const flowerDot = this.pixarMat(0xffffff, 0.5);
     const blush = this.pixarMat(0xff9eb8, 0.9, 0xff7090, 0.25);
-
-    const shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.45, 20),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22 })
-    );
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.02;
-    bodyPivot.add(shadow);
 
     const legL = this.makeLimb(-0.12, 0.5, skin, sockMat, 0.42, true);
     const legR = this.makeLimb(0.12, 0.5, skin, sockMat, 0.42, true);
@@ -315,7 +419,6 @@ const Game3D = {
 
     const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 0.22, 16), skirtMat);
     skirt.position.y = 0.6;
-    skirt.castShadow = true;
     bodyPivot.add(skirt);
     for (let ring = 0; ring < 2; ring++) {
       for (let i = 0; i < 10; i++) {
@@ -329,7 +432,6 @@ const Game3D = {
 
     const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.36, 14), blouse);
     torso.position.y = 0.86;
-    torso.castShadow = true;
     bodyPivot.add(torso);
     for (let i = 0; i < 14; i++) {
       const angle = (i / 14) * Math.PI * 2;
@@ -369,7 +471,6 @@ const Game3D = {
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 16), skin);
     head.position.y = 1.44;
     head.scale.set(1.02, 1.05, 0.96);
-    head.castShadow = true;
     bodyPivot.add(head);
 
     const hairTop = new THREE.Mesh(new THREE.SphereGeometry(0.44, 16, 16), hairMat);
@@ -432,8 +533,9 @@ const Game3D = {
       }
     });
 
-    this.addPixarEye(bodyPivot, -0.13, 1.46, 0.34, eyeBlue);
-    this.addPixarEye(bodyPivot, 0.13, 1.46, 0.34, eyeBlue);
+    const eyeScleras = [];
+    eyeScleras.push(this.addPixarEye(bodyPivot, -0.13, 1.46, 0.34, eyeBlue));
+    eyeScleras.push(this.addPixarEye(bodyPivot, 0.13, 1.46, 0.34, eyeBlue));
 
     [-0.2, 0.2].forEach((x) => {
       const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), blush);
@@ -463,7 +565,7 @@ const Game3D = {
     bodyPivot.add(accSprite);
 
     rootGroup.add(bodyPivot);
-    return { bodyPivot, legL, legR, armL, armR, bouquetGroup, hatSprite, accSprite };
+    return { bodyPivot, legL, legR, armL, armR, bouquetGroup, hatSprite, accSprite, eyeScleras };
   },
 
   createPlayer() {
@@ -482,13 +584,11 @@ const Game3D = {
     pivot.position.set(x, hipY, 0);
     const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, len * 0.48, 8), upperMat);
     upper.position.y = -len * 0.24;
-    upper.castShadow = true;
     const lower = new THREE.Mesh(
       new THREE.CylinderGeometry(0.072, 0.078, len * (lowerIsSock ? 0.38 : 0.52), 8),
       lowerMat
     );
     lower.position.y = -len * 0.72;
-    lower.castShadow = true;
     pivot.add(upper, lower);
     if (!lowerIsSock) {
       const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.2), lowerMat);
@@ -503,7 +603,6 @@ const Game3D = {
     pivot.position.set(x, shoulderY, 0);
     const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.32, 6), shirtMat);
     arm.position.y = -0.16;
-    arm.castShadow = true;
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), skinMat);
     hand.position.y = -0.34;
     pivot.add(arm, hand);
@@ -514,6 +613,12 @@ const Game3D = {
   updatePlayerOutfit() {
     if (!this.hatSprite || !this.accSprite) return;
     this.applyOutfit(this.hatSprite, this.accSprite);
+    if (this.hatHookSprite) {
+      const hatEmoji = gameState.hat === 'none' ? '👒' : renderItemEmoji('hats', gameState.hat);
+      this.hatHookSprite.material.map = this.makeEmojiSprite(hatEmoji || '🌸', 1).material.map;
+      this.hatHookSprite.material.needsUpdate = true;
+      this.hatHookSprite.visible = gameState.hat !== 'none';
+    }
   },
 
   applyOutfit(hatSprite, accSprite) {
@@ -560,14 +665,15 @@ const Game3D = {
 
   makeEmojiSprite(emoji, size) {
     const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
+    canvas.width = 96;
+    canvas.height = 96;
     const ctx = canvas.getContext('2d');
-    ctx.font = '48px serif';
+    ctx.font = '72px "Segoe UI Emoji", "Apple Color Emoji", serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(emoji, 32, 36);
+    ctx.fillText(emoji, 48, 52);
     const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
     const sprite = new THREE.Sprite(mat);
     sprite.scale.set(size, size, 1);
@@ -587,6 +693,9 @@ const Game3D = {
       p.material.dispose();
     });
     this.particles = [];
+    this.skydome = null;
+    this.onBike = false;
+    this.bikeGroup = null;
   },
 
   add(obj) {
@@ -596,6 +705,12 @@ const Game3D = {
   },
 
   loadWorld(name) {
+    const fromWorld = this.world;
+    const keepBike = this.onBike && (
+      (fromWorld === 'hub' && name === 'garden') ||
+      (fromWorld === 'garden' && name === 'hub')
+    );
+
     this.clearWorld();
     this.world = name;
     this.player.position.set(0, 0, 2);
@@ -613,25 +728,25 @@ const Game3D = {
     this.camera.lookAt(this.player.position.x, 1, this.player.position.z);
 
     if (name === 'hub') {
-      this.scene.background = this.makeSkyTexture('#efc9d9', '#fff5e8');
-      this.scene.fog.color.set(0xffeadf);
+      this.scene.background = this.makeSkyTexture('#ffd0e8', '#fff5ea', { mid: '#ffe8d4' });
+      this.applyWorldAtmosphere('hub');
       this.buildHub();
       document.getElementById('location-label').textContent = '🏠 Комната Алиски';
       document.getElementById('bouquet-hud').classList.add('hidden');
       document.getElementById('free-garden-hud').classList.add('hidden');
       this.BOUNDS = { minX: -5.5, maxX: 5.5, minZ: -5.5, maxZ: 5.5 };
     } else if (name === 'garden') {
-      this.scene.background = this.makeSkyTexture('#75c8ff', '#e9fbff');
-      this.scene.fog.color.set(0xd6f3df);
+      this.scene.background = this.makeSkyTexture('#75c8ff', '#e9fbff', { mid: '#a8dcff', sun: true });
+      this.applyWorldAtmosphere('garden');
       this.buildGarden();
       document.getElementById('location-label').textContent = '🌳 Сад — собери букет!';
       document.getElementById('bouquet-hud').classList.remove('hidden');
       document.getElementById('free-garden-hud').classList.add('hidden');
       this.BOUNDS = { minX: -11, maxX: 11, minZ: -11, maxZ: 11 };
-      resetGarden();
+      initGardenSession();
     } else if (name === 'free-garden') {
-      this.scene.background = this.makeSkyTexture('#87d4ff', '#f0fff8');
-      this.scene.fog.color.set(0xd6f3df);
+      this.scene.background = this.makeSkyTexture('#87d4ff', '#f0fff8', { mid: '#b8e8ff', sun: true });
+      this.applyWorldAtmosphere('free-garden');
       this.buildFreeGarden();
       document.getElementById('location-label').textContent = '🏺 Цветочный сад — собери, как хочешь!';
       document.getElementById('bouquet-hud').classList.add('hidden');
@@ -640,6 +755,44 @@ const Game3D = {
     }
     this.updateHandBouquet();
     if (name === 'hub') this.updateVaseBouquet();
+    if (typeof startAmbient === 'function') startAmbient(name);
+
+    if (keepBike) {
+      const spawn = this.getBikeTransitionSpawn(name);
+      this.player.position.set(spawn.x, 0, spawn.z);
+      this.playerAngle = spawn.angle;
+      this.targetAngle = spawn.angle;
+      this.player.rotation.y = spawn.angle;
+      if (this.bikeGroup) {
+        this.bikeGroup.position.set(spawn.x, 0, spawn.z);
+        this.bikeGroup.rotation.y = spawn.angle;
+      }
+      this.onBike = true;
+      this.applyBikePose(true);
+    } else {
+      this.onBike = false;
+      this.applyBikePose(false);
+    }
+  },
+
+  getBikeTransitionSpawn(worldName) {
+    if (worldName === 'garden') return { x: 0, z: 7.5, angle: Math.PI };
+    if (worldName === 'hub') return { x: 0, z: 3.6, angle: 0 };
+    return { x: 0, z: 2, angle: 0 };
+  },
+
+  addBikeZone(x, z) {
+    this.bikeGroup = this.createBike(x, z);
+    this.add(this.bikeGroup);
+    const bikeSign = this.makeEmojiSprite('🚲', 0.55);
+    bikeSign.position.set(x, 1.15, z);
+    this.add(bikeSign);
+    this.zones.push({
+      id: 'bike',
+      x, z, radius: 1.7,
+      label: '🚲 На велосипед!',
+      action: () => this.mountBike(),
+    });
   },
 
   getFlowerColors() {
@@ -663,16 +816,17 @@ const Game3D = {
 
     const stem = new THREE.Mesh(
       new THREE.CylinderGeometry(0.03, 0.04, 0.5, 6),
-      new THREE.MeshLambertMaterial({ color: 0x3a8a3a })
+      this.glowMat(0x3a9848, 0.06)
     );
     stem.position.y = 0.25;
     group.add(stem);
 
+    const flowerColor = colors[type] || 0xffffff;
     const petalMaterial = new THREE.MeshStandardMaterial({
-      color: colors[type] || 0xffffff,
-      roughness: 0.55,
-      emissive: colors[type] || 0xffffff,
-      emissiveIntensity: 0.08,
+      color: flowerColor,
+      roughness: 0.48,
+      emissive: flowerColor,
+      emissiveIntensity: 0.1,
     });
     const petalCount = type === 'sunflower' ? 8 : 6;
     for (let p = 0; p < petalCount; p++) {
@@ -683,7 +837,10 @@ const Game3D = {
       group.add(petal);
     }
     const centerColor = this.getFlowerCenters()[type] || 0xffc928;
-    const center = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), this.material(centerColor, 0.5));
+    const center = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 10, 10),
+      this.glowMat(centerColor, 0.12)
+    );
     center.position.y = 0.57;
     group.add(center);
 
@@ -789,21 +946,45 @@ const Game3D = {
     woodTexture.repeat.set(4, 4);
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(12, 12),
-      new THREE.MeshStandardMaterial({ map: woodTexture, roughness: 0.72 })
+      new THREE.MeshStandardMaterial({ map: woodTexture, roughness: 0.62, metalness: 0.02 })
     );
     floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
     this.add(floor);
 
+    // Ceiling
+    const ceiling = new THREE.Mesh(
+      new THREE.PlaneGeometry(12, 12),
+      new THREE.MeshStandardMaterial({ color: 0xfffaf5, roughness: 0.95, emissive: 0xfff0e8, emissiveIntensity: 0.06 })
+    );
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = 5;
+    this.add(ceiling);
+
+    // Baseboards
+    const baseboardMat = this.glowMat(0xfff5ec, 0.04);
+    [
+      [0, 0.12, -5.88, 12, 0.24, 0.12],
+      [-5.88, 0.12, 0, 0.12, 0.24, 12],
+      [5.88, 0.12, 0, 0.12, 0.24, 12],
+    ].forEach(([x, y, z, w, h, d]) => {
+      const board = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), baseboardMat);
+      board.position.set(x, y, z);
+      this.add(board);
+    });
+
     // Rug
-    const rug = new THREE.Mesh(new THREE.CircleGeometry(2.25, 48), this.material(0xf7a9c5, 0.95));
+    const rugTex = this.makePatternTexture('rug');
+    rugTex.repeat.set(1, 1);
+    const rug = new THREE.Mesh(
+      new THREE.CircleGeometry(2.25, 40),
+      new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.88 })
+    );
     rug.rotation.x = -Math.PI / 2;
     rug.position.set(0, 0.025, 0);
-    rug.receiveShadow = true;
     this.add(rug);
     const rugTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(2.18, 0.08, 10, 48),
-      this.material(0xffe8f0, 0.9)
+      new THREE.TorusGeometry(2.18, 0.08, 10, 40),
+      this.glowMat(0xffe0f0, 0.08)
     );
     rugTrim.rotation.x = Math.PI / 2;
     rugTrim.position.y = 0.04;
@@ -813,10 +994,9 @@ const Game3D = {
     const wallTex = this.makePatternTexture('wallpaper');
     wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping;
     wallTex.repeat.set(2.5, 1.2);
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.94 });
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.9, emissive: 0xfff8f0, emissiveIntensity: 0.03 });
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(12, 5, 0.2), wallMat);
     backWall.position.set(0, 2.5, -6);
-    backWall.receiveShadow = true;
     this.add(backWall);
 
     const sideWallTex = wallTex.clone();
@@ -836,19 +1016,30 @@ const Game3D = {
     const glass = new THREE.Mesh(
       new THREE.PlaneGeometry(2.8, 2),
       new THREE.MeshStandardMaterial({
-        color: 0x9edaff, emissive: 0x438ec2, emissiveIntensity: 0.25,
-        transparent: true, opacity: 0.9, roughness: 0.15, metalness: 0.05,
+        color: 0x88d8ff, emissive: 0x3a9ad8, emissiveIntensity: 0.42,
+        transparent: true, opacity: 0.88, roughness: 0.08, metalness: 0.12,
       })
     );
     glass.position.set(0, 2.8, -5.84);
     this.add(glass);
+
+    // Sunbeam through window (cheap glow plane)
+    const sunbeam = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 4.5),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff0c8, transparent: true, opacity: 0.14, depthWrite: false,
+      })
+    );
+    sunbeam.position.set(0.6, 1.1, -0.5);
+    sunbeam.rotation.x = -Math.PI / 2;
+    sunbeam.rotation.z = 0.35;
+    this.add(sunbeam);
     const frameMat = this.material(0xffffff, 0.5);
     [[0, 3.86, 3.2, 0.12], [0, 1.74, 3.2, 0.12], [-1.46, 2.8, 0.12, 2.2],
       [1.46, 2.8, 0.12, 2.2], [0, 2.8, 0.09, 2.1], [0, 2.8, 3, 0.09]]
       .forEach(([x, y, w, h]) => {
         const frame = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.16), frameMat);
         frame.position.set(x, y, -5.72);
-        frame.castShadow = true;
         this.add(frame);
       });
     [-1.85, 1.85].forEach((x) => {
@@ -865,13 +1056,10 @@ const Game3D = {
     const deskMat = this.material(0xffffff, 0.52);
     const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.07, 0.95), deskMat);
     deskTop.position.set(0, 0.76, -4.05);
-    deskTop.castShadow = true;
-    deskTop.receiveShadow = true;
     this.add(deskTop);
     [[-1.02, -0.38], [1.02, -0.38], [-1.02, 0.38], [1.02, 0.38]].forEach(([lx, lz]) => {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.73, 0.1), deskMat);
       leg.position.set(lx, 0.365, -4.05 + lz);
-      leg.castShadow = true;
       this.add(leg);
     });
 
@@ -921,13 +1109,18 @@ const Game3D = {
     });
 
     // Bed
-    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.6, 3), this.material(0xf7b4ce, 0.85));
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.6, 3), this.glowMat(0xff98b8, 0.06));
     bed.position.set(-3.5, 0.3, -3);
-    bed.castShadow = true;
     this.add(bed);
+    const blanket = new THREE.Mesh(
+      new THREE.BoxGeometry(2.35, 0.12, 2.1),
+      this.glowMat(0xffb8d8, 0.05)
+    );
+    blanket.position.set(-3.5, 0.66, -2.85);
+    this.add(blanket);
     const pillow = new THREE.Mesh(
       new THREE.BoxGeometry(1.2, 0.3, 0.8),
-      this.material(0xfffdf8, 0.98)
+      this.material(0xfffdf8, 0.88, 0, 0xfff8f0, 0.04)
     );
     pillow.position.set(-3.5, 0.75, -4);
     this.add(pillow);
@@ -984,12 +1177,10 @@ const Game3D = {
     // Wardrobe
     const wardrobe = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3, 1), this.material(0xb78059, 0.58));
     wardrobe.position.set(4, 1.5, -4);
-    wardrobe.castShadow = true;
     this.add(wardrobe);
     [-0.43, 0.43].forEach((x) => {
       const door = new THREE.Mesh(new THREE.BoxGeometry(0.78, 2.65, 0.08), this.material(0xd6a274, 0.62));
       door.position.set(4 + x, 1.55, -3.47);
-      door.castShadow = true;
       this.add(door);
       const handle = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), this.material(0xffd166, 0.22, 0.6));
       handle.position.set(4 + x * 0.2, 1.55, -3.39);
@@ -1013,7 +1204,6 @@ const Game3D = {
     const nsWood = this.material(0xc4956a, 0.65);
     const nightstand = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.78, 0.58), nsWood);
     nightstand.position.set(5.15, 0.39, 2.15);
-    nightstand.castShadow = true;
     this.add(nightstand);
     const drawer = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.3, 0.05), this.material(0xd6a874, 0.62));
     drawer.position.set(5.15, 0.48, 2.44);
@@ -1064,7 +1254,7 @@ const Game3D = {
     const doorFrame = new THREE.Mesh(
       new THREE.BoxGeometry(2.2, 3.2, 0.3),
       new THREE.MeshStandardMaterial({
-        color: 0x66ba70, emissive: 0x2f8b4e, emissiveIntensity: 0.35, roughness: 0.5,
+        color: 0x66ba70, emissive: 0x2f8b4e, emissiveIntensity: 0.32, roughness: 0.48,
       })
     );
     doorFrame.position.set(0, 1.6, 5.85);
@@ -1088,23 +1278,307 @@ const Game3D = {
       action: () => { playClick(); this.loadWorld('garden'); },
     });
 
-    // Locked location signs (decorative)
-    const lockedLocs = [
-      { emoji: '🌲', x: -5, z: 4 },
-      { emoji: '🌈', x: 5, z: 4 },
-      { emoji: '☁️', x: -5, z: -1 },
-      { emoji: '🚀', x: 5, z: -1 },
-    ];
-    lockedLocs.forEach(({ emoji, x, z }) => {
-      const sign = this.makeEmojiSprite(emoji, 0.7);
-      sign.position.set(x, 1.5, z);
-      this.add(sign);
+    // Swat insects — unlocks at 6 stars
+    const swatX = -5;
+    const swatZ = 4;
+    const swatSign = this.makeEmojiSprite('🪰', 0.75);
+    swatSign.position.set(swatX, 1.5, swatZ);
+    this.add(swatSign);
+    if (!isSwatUnlocked(gameState)) {
+      const swatLock = this.makeEmojiSprite('🔒', 0.4);
+      swatLock.position.set(swatX, 0.8, swatZ);
+      this.add(swatLock);
+    }
+    this.zones.push({
+      id: 'swat',
+      x: swatX, z: swatZ, radius: 1.6,
+      label: isSwatUnlocked(gameState)
+        ? '🪰 Ловим насекомых!'
+        : `🔒 Нужно ${SWAT_UNLOCK_STARS} ⭐`,
+      action: () => { playClick(); openSwatGame(); },
+    });
+
+    // Bonus zones — rainbow, clouds, rocket
+    this.addUnlockZone('rainbow', '🌈', 5, 4, RAINBOW_UNLOCK_STARS, isRainbowUnlocked, openRainbowGame);
+    this.addUnlockZone('cloud', '☁️', -5, -1, CLOUD_UNLOCK_STARS, isCloudUnlocked, openCloudGame);
+    this.addUnlockZone('rocket', '🚀', 5, -1, ROCKET_UNLOCK_STARS, isRocketUnlocked, openRocketGame);
+
+    // Bike
+    this.addBikeZone(-2.2, -3.4);
+
+    this.addHubDetails();
+  },
+
+  createBike(x, z) {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    const frameMat = this.glowMat(0xff6b9d, 0.14);
+    const accentMat = this.glowMat(0xffd040, 0.12);
+    const metalMat = this.glowMat(0xb8c0c8, 0.18);
+    const tireMat = this.glowMat(0x3a3a3a, 0.25);
+    const whiteMat = this.glowMat(0xffffff, 0.08);
+
+    const makeWheel = (zPos) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 0.27, zPos);
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.055, 8, 18), tireMat);
+      tire.rotation.y = Math.PI / 2;
+      pivot.add(tire);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.018, 6, 14), whiteMat);
+      rim.rotation.y = Math.PI / 2;
+      pivot.add(rim);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.07, 8), metalMat);
+      hub.rotation.z = Math.PI / 2;
+      pivot.add(hub);
+      for (let i = 0; i < 4; i++) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.16, 0.01), metalMat);
+        spoke.rotation.z = (i / 4) * Math.PI;
+        pivot.add(spoke);
+      }
+      return pivot;
+    };
+
+    const wheelRear = makeWheel(-0.38);
+    const wheelFront = makeWheel(0.52);
+    group.add(wheelRear, wheelFront);
+
+    // Training wheels
+    [-0.38, 0.52].forEach((zPos) => {
+      [-0.22, 0.22].forEach((xOff) => {
+        const tw = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.025, 6, 12), accentMat);
+        tw.rotation.y = Math.PI / 2;
+        tw.position.set(xOff, 0.09, zPos);
+        group.add(tw);
+      });
+    });
+
+    // Frame tubes
+    const downTube = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.72, 6), frameMat);
+    downTube.position.set(0, 0.42, 0.08);
+    downTube.rotation.x = -0.55;
+    group.add(downTube);
+
+    const topTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.55, 6), frameMat);
+    topTube.position.set(0, 0.58, 0.02);
+    topTube.rotation.x = 0.35;
+    group.add(topTube);
+
+    const seatPost = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.28, 6), metalMat);
+    seatPost.position.set(0, 0.48, -0.18);
+    group.add(seatPost);
+
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.15), accentMat);
+    seat.position.set(0, 0.62, -0.18);
+    group.add(seat);
+
+    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.48, 6), metalMat);
+    fork.position.set(0, 0.48, 0.48);
+    group.add(fork);
+
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.18, 6), metalMat);
+    stem.position.set(0, 0.68, 0.38);
+    group.add(stem);
+
+    const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.52, 6), metalMat);
+    handlebar.rotation.z = Math.PI / 2;
+    handlebar.position.set(0, 0.76, 0.38);
+    group.add(handlebar);
+
+    const gripL = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), frameMat);
+    gripL.position.set(-0.26, 0.76, 0.38);
+    group.add(gripL);
+    const gripR = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), frameMat);
+    gripR.position.set(0.26, 0.76, 0.38);
+    group.add(gripR);
+
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), accentMat);
+    bell.position.set(-0.18, 0.78, 0.38);
+    group.add(bell);
+
+    const basket = this.makeEmojiSprite('🌸', 0.22);
+    basket.position.set(0, 0.82, 0.62);
+    group.add(basket);
+
+    const pedals = new THREE.Group();
+    pedals.position.set(0, 0.22, 0.05);
+    const crank = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.025, 0.025), metalMat);
+    pedals.add(crank);
+    const pedalL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.025, 0.1), accentMat);
+    pedalL.position.set(-0.11, 0, 0);
+    pedals.add(pedalL);
+    const pedalR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.025, 0.1), accentMat);
+    pedalR.position.set(0.11, 0, 0);
+    pedals.add(pedalR);
+    group.add(pedals);
+
+    group.userData = { wheelFront, wheelRear, pedals };
+    return group;
+  },
+
+  mountBike() {
+    if (this.onBike || !this.bikeGroup || this.paused) return;
+    if (this.world !== 'hub' && this.world !== 'garden') return;
+    playClick();
+    playTone(880, 0.08);
+    setTimeout(() => playTone(1100, 0.1), 70);
+    this.player.position.x = this.bikeGroup.position.x;
+    this.player.position.z = this.bikeGroup.position.z;
+    this.playerAngle = this.bikeGroup.rotation.y;
+    this.player.rotation.y = this.playerAngle;
+    this.onBike = true;
+    this.applyBikePose(true);
+    showToast('Поехали! 🚲');
+  },
+
+  dismountBike() {
+    if (!this.onBike) return;
+    playClick();
+    this.onBike = false;
+    this.applyBikePose(false);
+    if (this.bikeGroup) {
+      this.bikeGroup.position.set(this.player.position.x, 0, this.player.position.z);
+      this.bikeGroup.rotation.y = this.playerAngle;
+    }
+    showToast('Слезла с велосипеда 🚲');
+  },
+
+  applyBikePose(on) {
+    if (!this.bodyPivot) return;
+    if (on) {
+      this.bodyPivot.position.y = 0.36;
+      if (this.legL) {
+        this.legL.rotation.x = -1.38;
+        this.legL.rotation.z = -0.5;
+      }
+      if (this.legR) {
+        this.legR.rotation.x = -1.38;
+        this.legR.rotation.z = 0.5;
+      }
+      if (this.armL) {
+        this.armL.rotation.x = -1.08;
+        this.armL.rotation.z = -0.42;
+      }
+      if (this.armR && !this.armR.userData.holdingBouquet) {
+        this.armR.rotation.x = -1.08;
+        this.armR.rotation.z = 0.42;
+      }
+    } else {
+      this.bodyPivot.position.y = 0;
+      if (this.legL) {
+        this.legL.rotation.x = 0;
+        this.legL.rotation.z = 0;
+      }
+      if (this.legR) {
+        this.legR.rotation.x = 0;
+        this.legR.rotation.z = 0;
+      }
+      if (this.armL) {
+        this.armL.rotation.x = 0;
+        this.armL.rotation.z = 0;
+      }
+      if (this.armR && !this.armR.userData.holdingBouquet) {
+        this.armR.rotation.x = 0;
+        this.armR.rotation.z = 0.2;
+      }
+    }
+  },
+
+  updateBike(dt, moving) {
+    if (!this.onBike || !this.bikeGroup) return;
+    this.bikeGroup.position.set(this.player.position.x, 0, this.player.position.z);
+    this.bikeGroup.rotation.y = this.playerAngle;
+
+    const spin = moving ? 9 * dt : 0;
+    const { wheelFront, wheelRear, pedals } = this.bikeGroup.userData;
+    if (wheelFront) wheelFront.rotation.x += spin;
+    if (wheelRear) wheelRear.rotation.x += spin;
+    if (pedals) pedals.rotation.x += spin * 1.4;
+
+    if (moving) {
+      this.applyBikePose(true);
+    }
+  },
+
+  isBikeWorld() {
+    return this.world === 'hub' || this.world === 'garden';
+  },
+
+  addUnlockZone(id, emoji, x, z, unlockStars, isUnlockedFn, openFn) {
+    const sign = this.makeEmojiSprite(emoji, 0.7);
+    sign.position.set(x, 1.5, z);
+    this.add(sign);
+    if (!isUnlockedFn(gameState)) {
       const lock = this.makeEmojiSprite('🔒', 0.4);
       lock.position.set(x, 0.8, z);
       this.add(lock);
+    }
+    this.addPortalParticles(x, z);
+    const labels = {
+      rainbow: '🌈 Радужные цвета!',
+      cloud: '☁️ Ловим облака!',
+      rocket: '🚀 Космос!',
+    };
+    this.zones.push({
+      id,
+      x, z, radius: 1.6,
+      label: isUnlockedFn(gameState) ? labels[id] : `🔒 Нужно ${unlockStars} ⭐`,
+      action: () => { playClick(); if (typeof playZoneJingle === 'function') playZoneJingle(id); openFn(); },
     });
+  },
 
-    this.addHubDetails();
+  addPortalParticles(x, z) {
+    const p = this.makeEmojiSprite('✨', 0.18);
+    p.position.set(x, 0.55, z);
+    p.userData = { floatPhase: Math.random() * Math.PI * 2, baseY: 0.55, pulse: true, baseScale: 0.18 };
+    this.add(p);
+    if (!this.ambientSprites) this.ambientSprites = [];
+    this.ambientSprites.push(p);
+  },
+
+  addFamilyPhoto(x, y, z, rotY, imgPath, fallbackEmoji) {
+    const frameGold = new THREE.Mesh(
+      new THREE.BoxGeometry(1.05, 0.85, 0.04),
+      this.glowMat(0xffd858, 0.12)
+    );
+    frameGold.position.set(x, y, z);
+    frameGold.rotation.y = rotY;
+    this.add(frameGold);
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      imgPath,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const photo = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.95, 0.72),
+          new THREE.MeshBasicMaterial({ map: tex })
+        );
+        photo.position.set(x, y, z + (rotY ? 0.03 : -0.03));
+        photo.rotation.y = rotY;
+        this.add(photo);
+      },
+      undefined,
+      () => {
+        const fallback = this.makeEmojiSprite(fallbackEmoji, 0.45);
+        fallback.position.set(x, y, z);
+        this.add(fallback);
+      }
+    );
+  },
+
+  ensureSkydome(show) {
+    if (show && !this.skydome) {
+      const geo = new THREE.SphereGeometry(48, 20, 14);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x9ad8ff,
+        side: THREE.BackSide,
+        transparent: true,
+        opacity: 0.28,
+      });
+      this.skydome = new THREE.Mesh(geo, mat);
+      this.skydome.position.y = 8;
+      this.add(this.skydome);
+    }
   },
 
   addHubDetails() {
@@ -1132,7 +1606,6 @@ const Game3D = {
     this.add(lampShade);
     const lampLight = new THREE.PointLight(0xffc96b, 3.4, 7, 2);
     lampLight.position.set(-5.2, 1.35, -4.1);
-    lampLight.castShadow = true;
     this.add(lampLight);
 
     // Teddy bear on bed
@@ -1151,30 +1624,38 @@ const Game3D = {
       new THREE.MeshLambertMaterial({ color: 0xc4956a })
     );
     shelf.position.set(5.5, 1.1, 0);
-    shelf.castShadow = true;
     this.add(shelf);
-    [0xff6b9d, 0x6bb8f0, 0xffe08a, 0x7ecf72].forEach((col, i) => {
+    [0xff5090, 0x48a8ff, 0xffd040, 0x48c858].forEach((col, i) => {
       const book = new THREE.Mesh(
         new THREE.BoxGeometry(0.25, 0.5 + i * 0.05, 0.3),
-        new THREE.MeshLambertMaterial({ color: col })
+        this.glowMat(col, 0.08)
       );
       book.position.set(5.3 + i * 0.28, 0.5 + i * 0.15, 0);
       this.add(book);
     });
 
-    // Picture frame on wall
-    const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(1.2, 0.9, 0.08),
-      new THREE.MeshLambertMaterial({ color: 0xffffff })
+    // Picture frames — family photos
+    this.addFamilyPhoto(-2, 2.5, -5.78, 0, 'assets/family/mom-nastya.png?v=2', '💕');
+    this.addFamilyPhoto(2.2, 2.5, -5.78, 0, 'assets/family/dad-slava.png?v=2', '👨');
+    this.addFamilyPhoto(-4.8, 2.2, -2, Math.PI / 2, 'assets/family/denka.png?v=2', '👶');
+
+    // Hat hook near wardrobe
+    const hook = new THREE.Mesh(
+      new THREE.TorusGeometry(0.06, 0.015, 6, 12, Math.PI),
+      this.glowMat(0xc4956a, 0.1)
     );
-    frame.position.set(-2, 2.5, -5.85);
-    this.add(frame);
-    const picHeart = this.makeEmojiSprite('💕', 0.45);
-    picHeart.position.set(-2, 2.5, -5.75);
-    this.add(picHeart);
+    hook.position.set(3.6, 2.15, -2.5);
+    hook.rotation.z = Math.PI;
+    this.add(hook);
+    this.hatHookSprite = this.makeEmojiSprite(
+      gameState.hat === 'none' ? '🌸' : (renderItemEmoji('hats', gameState.hat) || '🌸'),
+      0.32
+    );
+    this.hatHookSprite.position.set(3.6, 2.05, -2.45);
+    this.add(this.hatHookSprite);
 
     // Floating stars (ambient)
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 3; i++) {
       const star = this.makeEmojiSprite('⭐', 0.25 + Math.random() * 0.15);
       star.position.set((Math.random() - 0.5) * 8, 2 + Math.random() * 2, (Math.random() - 0.5) * 8);
       star.userData = { floatPhase: Math.random() * Math.PI * 2, baseY: star.position.y };
@@ -1200,7 +1681,6 @@ const Game3D = {
     bed.scale.set(1.35, 1, 1.05);
     bed.position.set(spotX, 0.07, spotZ);
     bed.rotation.y = 0.4;
-    bed.receiveShadow = true;
     this.add(bed);
 
     const bedRim = new THREE.Mesh(
@@ -1262,73 +1742,50 @@ const Game3D = {
   },
 
   buildGarden() {
-    // Ground
     const grassTexture = this.makePatternTexture('grass');
     grassTexture.repeat.set(8, 8);
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 24, 12, 12),
-      new THREE.MeshStandardMaterial({ map: grassTexture, roughness: 1 })
+      new THREE.PlaneGeometry(24, 24),
+      new THREE.MeshStandardMaterial({ map: grassTexture, roughness: 0.92, emissive: 0x286830, emissiveIntensity: 0.04 })
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
     this.add(ground);
 
-    // Path
     const pathTexture = this.makePatternTexture('path');
     pathTexture.repeat.set(1, 5);
     const path = new THREE.Mesh(
       new THREE.PlaneGeometry(2, 8),
-      new THREE.MeshStandardMaterial({ map: pathTexture, roughness: 1 })
+      new THREE.MeshStandardMaterial({ map: pathTexture, roughness: 0.92, emissive: 0x806840, emissiveIntensity: 0.03 })
     );
     path.rotation.x = -Math.PI / 2;
     path.position.set(0, 0.01, 6);
     this.add(path);
 
-    // Fence posts around garden
-    for (let i = -11; i <= 11; i += 2.2) {
+    for (let i = -11; i <= 11; i += 4.4) {
       [-11, 11].forEach((z) => {
         const post = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.1, 1.2, 6),
+          new THREE.CylinderGeometry(0.08, 0.1, 1.2, 5),
           new THREE.MeshLambertMaterial({ color: 0xc4956a })
         );
         post.position.set(i, 0.6, z);
-        post.castShadow = true;
         this.add(post);
       });
       [-11, 11].forEach((x) => {
         const post = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.1, 1.2, 6),
+          new THREE.CylinderGeometry(0.08, 0.1, 1.2, 5),
           new THREE.MeshLambertMaterial({ color: 0xc4956a })
         );
         post.position.set(x, 0.6, i);
-        post.castShadow = true;
         this.add(post);
       });
     }
-    // Horizontal fence rails make the fence read as a real object
-    [-11, 11].forEach((z) => {
-      [0.42, 0.82].forEach((y) => {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(22, 0.12, 0.1), this.material(0xc69060, 0.78));
-        rail.position.set(0, y, z);
-        rail.castShadow = true;
-        this.add(rail);
-      });
-    });
-    [-11, 11].forEach((x) => {
-      [0.42, 0.82].forEach((y) => {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 22), this.material(0xc69060, 0.78));
-        rail.position.set(x, y, 0);
-        rail.castShadow = true;
-        this.add(rail);
-      });
-    });
 
-    // Trees
     const treePositions = [
-      [-8, -8], [8, -8], [-9, 5], [9, 5], [-7, 9], [7, 9], [0, -9],
+      [-8, -8], [8, -8], [-9, 5], [9, 5],
     ];
     treePositions.forEach(([x, z]) => this.addTree(x, z));
 
+    this.addBikeZone(-2.5, 5.5);
     // Home portal back
     const homeGlow = new THREE.Mesh(
       new THREE.CircleGeometry(1.5, 16),
@@ -1346,7 +1803,7 @@ const Game3D = {
       id: 'home',
       x: 0, z: 9, radius: 1.8,
       label: '🏠 Домой',
-      action: () => { playClick(); this.loadWorld('hub'); },
+      action: () => { playClick(); saveGardenToState(); this.loadWorld('hub'); },
     });
 
     // Flowers
@@ -1384,11 +1841,10 @@ const Game3D = {
     const grassTexture = this.makePatternTexture('grass');
     grassTexture.repeat.set(10, 10);
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(28, 28, 14, 14),
-      new THREE.MeshStandardMaterial({ map: grassTexture, roughness: 1 })
+      new THREE.PlaneGeometry(28, 28, 10, 10),
+      new THREE.MeshStandardMaterial({ map: grassTexture, roughness: 0.92, emissive: 0x286830, emissiveIntensity: 0.04 })
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
     this.add(ground);
 
     const pathTex = this.makePatternTexture('path');
@@ -1452,7 +1908,6 @@ const Game3D = {
       new THREE.MeshLambertMaterial({ color: 0xc4956a })
     );
     benchSeat.position.set(-6, 0.5, 2);
-    benchSeat.castShadow = true;
     this.add(benchSeat);
     [-0.7, 0.7].forEach((x) => {
       const leg = new THREE.Mesh(
@@ -1463,38 +1918,43 @@ const Game3D = {
       this.add(leg);
     });
 
-    // Bushes
-    [[-4, -3], [5, -2], [3, 4], [-7, 6]].forEach(([x, z]) => {
+    // Bushes — varied greens
+    const bushColors = [0x5a9a62, 0x68ad70, 0x4a8a52];
+    [[-4, -3], [5, -2], [-7, 6]].forEach(([x, z], i) => {
       const bush = new THREE.Mesh(
-        new THREE.SphereGeometry(0.6 + Math.random() * 0.3, 8, 8),
-        new THREE.MeshLambertMaterial({ color: 0x4a9a4a })
+        new THREE.SphereGeometry(0.55, 6, 6),
+        this.glowMat(bushColors[i % bushColors.length], 0.08)
       );
-      bush.position.set(x, 0.4, z);
-      bush.scale.y = 0.7;
-      bush.castShadow = true;
+      bush.position.set(x, 0.38, z);
+      bush.scale.y = 0.72;
       this.add(bush);
     });
 
-    // Mushrooms
-    [[2, -4], [-3, 5], [6, 3]].forEach(([x, z]) => {
+    [[2, -4], [-3, 5]].forEach(([x, z], i) => {
       const stem = new THREE.Mesh(
         new THREE.CylinderGeometry(0.06, 0.08, 0.15, 6),
-        new THREE.MeshLambertMaterial({ color: 0xfff5ee })
+        this.material(0xfff8f0, 0.85)
       );
       stem.position.set(x, 0.08, z);
       this.add(stem);
+      const capColors = [0xff5566, 0xff8844, 0xff6688, 0xffaa44];
       const cap = new THREE.Mesh(
-        new THREE.SphereGeometry(0.15, 8, 8),
-        new THREE.MeshLambertMaterial({ color: 0xff6b6b })
+        new THREE.SphereGeometry(0.16, 8, 8),
+        this.glowMat(capColors[i % capColors.length], 0.1)
       );
-      cap.position.set(x, 0.2, z);
-      cap.scale.y = 0.6;
+      cap.position.set(x, 0.21, z);
+      cap.scale.y = 0.58;
       this.add(cap);
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.025, 4, 4),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      dot.position.set(x + 0.05, 0.28, z + 0.04);
+      this.add(dot);
     });
 
-    // Butterflies
     if (!this.ambientSprites) this.ambientSprites = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 2; i++) {
       const bf = this.makeEmojiSprite('🦋', 0.35);
       bf.position.set((Math.random() - 0.5) * 14, 1.2 + Math.random(), (Math.random() - 0.5) * 12);
       bf.userData = {
@@ -1508,21 +1968,6 @@ const Game3D = {
       this.ambientSprites.push(bf);
     }
 
-    // Clouds in sky
-    [[-5, 8, -5], [6, 9, -3], [0, 10, -8]].forEach(([x, y, z]) => {
-      const cloud = new THREE.Group();
-      [0, 0.5, -0.4].forEach((ox, i) => {
-        const puff = new THREE.Mesh(
-          new THREE.SphereGeometry(0.8 + i * 0.2, 8, 8),
-          new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 })
-        );
-        puff.position.set(ox, 0, 0);
-        cloud.add(puff);
-      });
-      cloud.position.set(x, y, z);
-      this.add(cloud);
-    });
-
     // Extra decorative flowers on ground (not collectible)
     for (let i = 0; i < 12; i++) {
       const x = (Math.random() - 0.5) * 20;
@@ -1535,41 +1980,29 @@ const Game3D = {
 
   addTree(x, z) {
     const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.25, 0.35, 1.8, 8),
-      this.material(0x8b5a2b, 0.95)
+      new THREE.CylinderGeometry(0.25, 0.35, 1.8, 6),
+      this.glowMat(0x9a6838, 0.04)
     );
     trunk.position.set(x, 0.9, z);
-    trunk.castShadow = true;
     this.add(trunk);
 
-    [[0, 2.65, 0, 1.15], [-0.7, 2.45, 0.05, 0.85], [0.7, 2.45, 0, 0.9],
-      [0, 3.25, 0, 0.8]].forEach(([ox, y, oz, size], i) => {
+    const crownColors = [0x55ad58, 0x68bf62, 0x48a050];
+    [[0, 2.65, 0, 1.15], [0, 3.25, 0, 0.8]].forEach(([ox, y, oz, size], i) => {
       const crown = new THREE.Mesh(
-        new THREE.SphereGeometry(size, 14, 12),
-        this.material(i % 2 ? 0x55ad58 : 0x68bf62, 0.92)
+        new THREE.SphereGeometry(size, 8, 8),
+        this.glowMat(crownColors[i % crownColors.length], 0.1)
       );
       crown.position.set(x + ox, y, z + oz);
-      crown.castShadow = true;
-      crown.receiveShadow = true;
       this.add(crown);
     });
-    for (let i = 0; i < 4; i++) {
-      const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), this.material(0xff6b78, 0.45));
-      fruit.position.set(
-        x + (Math.random() - 0.5) * 1.5,
-        2.35 + Math.random() * 1.25,
-        z + 0.65
-      );
-      fruit.castShadow = true;
-      this.add(fruit);
-    }
   },
 
   spawnGardenFlowers() {
+    const goals = getGardenGoals();
     const types = [];
-    for (let i = 0; i < BOUQUET_GOALS.daisy + 3; i++) types.push('daisy');
-    for (let i = 0; i < BOUQUET_GOALS.tulip + 2; i++) types.push('tulip');
-    for (let i = 0; i < BOUQUET_GOALS.sunflower + 2; i++) types.push('sunflower');
+    for (let i = 0; i < goals.daisy + 4; i++) types.push('daisy');
+    for (let i = 0; i < goals.tulip + 3; i++) types.push('tulip');
+    for (let i = 0; i < goals.sunflower + 3; i++) types.push('sunflower');
     types.sort(() => Math.random() - 0.5);
 
     types.forEach((type) => {
@@ -1586,6 +2019,19 @@ const Game3D = {
     });
   },
 
+  applySavedGardenCollects() {
+    ['daisy', 'tulip', 'sunflower'].forEach((type) => {
+      let remaining = gardenCounts[type] || 0;
+      for (const flower of this.flowers) {
+        if (remaining <= 0) break;
+        if (flower.userData.type !== type || flower.userData.collected) continue;
+        flower.userData.collected = true;
+        flower.visible = false;
+        remaining--;
+      }
+    });
+  },
+
   setupInput() {
     const keyMap = {
       ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
@@ -1597,6 +2043,11 @@ const Game3D = {
       if (dir) {
         e.preventDefault();
         this.keys[dir] = true;
+        return;
+      }
+      if ((e.key === ' ' || e.key === 'Enter') && this.onBike && !this.paused) {
+        e.preventDefault();
+        this.dismountBike();
         return;
       }
       if ((e.key === ' ' || e.key === 'Enter') && this._activeZone && !this.paused) {
@@ -1655,14 +2106,20 @@ const Game3D = {
 
     const { dx, dz } = this.getMoveInput();
     const moving = dx !== 0 || dz !== 0;
+    this._playerMoving = moving;
+    if (moving) this._idleTime = 0;
+
+    if (typeof tickFootsteps === 'function') tickFootsteps(dt, moving && !this.onBike);
+
+    const speed = this.onBike ? this.BIKE_SPEED : this.SPEED;
 
     if (moving) {
       const len = Math.sqrt(dx * dx + dz * dz);
       const mx = dx / len;
       const mz = dz / len;
 
-      this.player.position.x += mx * this.SPEED * dt;
-      this.player.position.z += mz * this.SPEED * dt;
+      this.player.position.x += mx * speed * dt;
+      this.player.position.z += mz * speed * dt;
 
       // Face walk direction
       this.targetAngle = Math.atan2(mx, mz);
@@ -1672,42 +2129,51 @@ const Game3D = {
       this.playerAngle += diff * Math.min(1, 14 * dt);
       this.player.rotation.y = this.playerAngle;
 
-      // Walk bob + leg/arm swing
-      const t = this.clock.elapsedTime * 12;
-      const swing = Math.sin(t) * 0.55;
-      if (this.bodyPivot) this.bodyPivot.position.y = Math.abs(Math.sin(t)) * 0.04;
-      if (this.legL) this.legL.rotation.x = swing;
-      if (this.legR) this.legR.rotation.x = -swing;
-      if (this.armL) this.armL.rotation.x = -swing * 0.7;
-      if (this.armR?.userData.holdingBouquet) {
-        this.armR.rotation.x = -0.82 + swing * 0.22;
-        this.armR.rotation.z = 0.3;
+      if (this.onBike) {
+        this.updateBike(dt, true);
       } else {
-        this.armR.rotation.x = swing * 0.7;
-        this.armR.rotation.z = 0.2;
-      }
+        // Walk bob + leg/arm swing
+        const t = this.clock.elapsedTime * 12;
+        const swing = Math.sin(t) * 0.55;
+        if (this.bodyPivot) this.bodyPivot.position.y = Math.abs(Math.sin(t)) * 0.04;
+        if (this.legL) this.legL.rotation.x = swing;
+        if (this.legR) this.legR.rotation.x = -swing;
+        if (this.armL) this.armL.rotation.x = -swing * 0.7;
+        if (this.armR?.userData.holdingBouquet) {
+          this.armR.rotation.x = -0.82 + swing * 0.22;
+          this.armR.rotation.z = 0.3;
+        } else {
+          this.armR.rotation.x = swing * 0.7;
+          this.armR.rotation.z = 0.2;
+        }
 
-      if (Math.random() < 0.15) {
-        this.spawnSparkle(
-          this.player.position.x + (Math.random() - 0.5) * 0.4,
-          0.08,
-          this.player.position.z + (Math.random() - 0.5) * 0.4,
-          0xffb8d0,
-          0.4
-        );
+        if (Math.random() < 0.08) {
+          this.spawnSparkle(
+            this.player.position.x + (Math.random() - 0.5) * 0.4,
+            0.08,
+            this.player.position.z + (Math.random() - 0.5) * 0.4,
+            0xffb8d0,
+            0.4
+          );
+        }
       }
     } else {
-      if (this.bodyPivot) this.bodyPivot.position.y = THREE.MathUtils.lerp(this.bodyPivot.position.y, 0, 0.2);
-      const damp = 0.82;
-      if (this.legL) this.legL.rotation.x *= damp;
-      if (this.legR) this.legR.rotation.x *= damp;
-      if (this.armR?.userData.holdingBouquet) {
-        this.armR.rotation.x = THREE.MathUtils.lerp(this.armR.rotation.x, -0.82, 0.15);
-        this.armR.rotation.z = THREE.MathUtils.lerp(this.armR.rotation.z, 0.3, 0.15);
+      if (this.onBike) {
+        this.updateBike(dt, false);
+        this.applyBikePose(true);
       } else {
-        this.armR.rotation.z = THREE.MathUtils.lerp(this.armR.rotation.z, 0.2, 0.15);
+        if (this.bodyPivot) this.bodyPivot.position.y = THREE.MathUtils.lerp(this.bodyPivot.position.y, 0, 0.2);
+        const damp = 0.82;
+        if (this.legL) this.legL.rotation.x *= damp;
+        if (this.legR) this.legR.rotation.x *= damp;
+        if (this.armR?.userData.holdingBouquet) {
+          this.armR.rotation.x = THREE.MathUtils.lerp(this.armR.rotation.x, -0.82, 0.15);
+          this.armR.rotation.z = THREE.MathUtils.lerp(this.armR.rotation.z, 0.3, 0.15);
+        } else {
+          this.armR.rotation.z = THREE.MathUtils.lerp(this.armR.rotation.z, 0.2, 0.15);
+        }
+        if (this.armL) this.armL.rotation.x *= damp;
       }
-      if (this.armL) this.armL.rotation.x *= damp;
     }
 
     this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, this.BOUNDS.minX, this.BOUNDS.maxX);
@@ -1727,6 +2193,7 @@ const Game3D = {
   },
 
   spawnSparkle(x, y, z, color = 0xffe08a, life = 0.8) {
+    if (this.particles.length > 20) return;
     const geo = new THREE.SphereGeometry(0.08 + Math.random() * 0.06, 6, 6);
     const mat = new THREE.MeshBasicMaterial({
       color,
@@ -1784,9 +2251,9 @@ const Game3D = {
     this.ambientSprites.forEach((s) => {
       if (!s.userData) return;
       if (s.userData.pulse) {
-        const scale = s.userData.baseScale + Math.sin(t * 2.7) * 0.1;
+        const scale = s.userData.baseScale + Math.sin(t * 2.7) * 0.12;
         s.scale.setScalar(scale);
-        if (s.material) s.material.opacity = 0.25 + (Math.sin(t * 2.7) + 1) * 0.08;
+        if (s.material) s.material.opacity = 0.28 + (Math.sin(t * 2.7) + 1) * 0.12;
         return;
       }
       if (!Number.isFinite(s.userData.baseY)) return;
@@ -1833,9 +2300,20 @@ const Game3D = {
     const px = this.player.position.x;
     const pz = this.player.position.z;
     const prompt = document.getElementById('interact-prompt');
+
+    if (this.onBike && this.isBikeWorld()) {
+      prompt.textContent = '🚲 Слезть — нажми Пробел!';
+      prompt.classList.remove('hidden');
+      prompt.style.pointerEvents = 'auto';
+      prompt.style.cursor = 'pointer';
+      this._activeZone = null;
+      return;
+    }
+
     let active = null;
 
     this.zones.forEach((zone) => {
+      if (zone.id === 'bike' && this.onBike) return;
       const dist = Math.sqrt((px - zone.x) ** 2 + (pz - zone.z) ** 2);
       if (dist < zone.radius) active = zone;
     });
@@ -1850,7 +2328,12 @@ const Game3D = {
       if (!this._promptBound) {
         this._promptBound = true;
         prompt.addEventListener('click', () => {
-          if (this._activeZone && !this.paused) {
+          if (this.paused) return;
+          if (this.onBike) {
+            this.dismountBike();
+            return;
+          }
+          if (this._activeZone) {
             playClick();
             this.spawnBurst(this.player.position.x, 1.2, this.player.position.z, 0xffb8d0);
             this._activeZone.action();
@@ -1882,12 +2365,14 @@ const Game3D = {
       const dist = Math.sqrt(
         (px - flower.position.x) ** 2 + (pz - flower.position.z) ** 2
       );
-      if (dist < 1.2) {
+      if (dist < (this.onBike ? 1.5 : 1.2)) {
+        const fType = flower.userData.type;
         if (this.world === 'free-garden') {
           collectFreeFlower3D(flower);
         } else {
           collectFlower3D(flower);
         }
+        if (typeof playFlowerCollect === 'function') playFlowerCollect(fType);
         const colors = this.getFlowerColors();
         this.spawnBurst(
           flower.position.x, 0.8, flower.position.z,
@@ -1905,15 +2390,100 @@ const Game3D = {
     this.renderer.setSize(w, h);
   },
 
+  updatePlayerIdle(dt) {
+    if (this.eyeScleras?.length) {
+      this._blinkTimer = (this._blinkTimer ?? 3) - dt;
+      if (this._blinkTimer <= 0) {
+        this._blinkTimer = 2.5 + Math.random() * 3;
+        this._blinkActive = 0.12;
+      }
+      const sy = this._blinkActive > 0 ? 0.06 : 1.22;
+      if (this._blinkActive > 0) this._blinkActive -= dt;
+      this.eyeScleras.forEach((e) => { e.scale.y = sy; });
+    }
+    if (!this._playerMoving && this.bodyPivot && !this.paused && !this.onBike) {
+      const t = this.clock.elapsedTime;
+      this.bodyPivot.position.y = Math.sin(t * 1.4) * 0.012;
+    }
+    if (this._activeZone && this.armR && !this._playerMoving) {
+      const t = this.clock.elapsedTime;
+      this.armR.rotation.x = -0.5 + Math.sin(t * 3) * 0.25;
+      this.armR.rotation.z = 0.35;
+    }
+  },
+
+  updateMinimap() {
+    const canvas = document.getElementById('minimap');
+    if (!canvas) return;
+    if (this.paused || this.world !== 'hub') {
+      canvas.classList.add('hidden');
+      return;
+    }
+    canvas.classList.remove('hidden');
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(255,248,240,0.92)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffb8d0';
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    const scale = w / 12;
+    const toX = (x) => (x + 6) * scale;
+    const toY = (z) => (z + 6) * scale;
+    this.zones.forEach((zone) => {
+      ctx.fillStyle = '#ffb8d0';
+      ctx.beginPath();
+      ctx.arc(toX(zone.x), toY(zone.z), 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    if (!this.onBike && this.bikeGroup) {
+      ctx.fillStyle = '#ffd040';
+      ctx.beginPath();
+      ctx.arc(toX(this.bikeGroup.position.x), toY(this.bikeGroup.position.z), 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ff5090';
+    ctx.beginPath();
+    ctx.arc(toX(this.player.position.x), toY(this.player.position.z), 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  },
+
+  updateIdleHint(dt) {
+    const hint = document.getElementById('idle-hint');
+    if (!hint || this.paused || this.world !== 'hub' || this.onBike) {
+      if (hint) hint.classList.add('hidden');
+      return;
+    }
+    this._idleTime = (this._idleTime || 0) + (this._playerMoving ? 0 : dt);
+    if (this._idleTime < 10 || !this.zones.length) {
+      hint.classList.add('hidden');
+      return;
+    }
+    let nearest = this.zones[0];
+    let minD = Infinity;
+    this.zones.forEach((zone) => {
+      const d = (this.player.position.x - zone.x) ** 2 + (this.player.position.z - zone.z) ** 2;
+      if (d < minD) { minD = d; nearest = zone; }
+    });
+    const sx = window.innerWidth / 2 + (nearest.x - this.player.position.x) * 32;
+    const sy = window.innerHeight / 2 + (nearest.z - this.player.position.z) * 32 - 36;
+    hint.style.left = `${Math.max(24, Math.min(window.innerWidth - 48, sx))}px`;
+    hint.style.top = `${Math.max(72, Math.min(window.innerHeight - 100, sy))}px`;
+    hint.classList.remove('hidden');
+  },
+
   setPaused(val) {
     this.paused = val;
   },
 
   animate() {
     this.animId = requestAnimationFrame(() => this.animate());
+    this._frame += 1;
     const dt = Math.min(this.clock.getDelta(), 0.05);
 
     this.updateMovement(dt);
+    this.updatePlayerIdle(dt);
     this.updateCamera();
     this.updateZones();
     this.updateFlowers(dt);
@@ -1921,6 +2491,8 @@ const Game3D = {
     this.updateElvis(dt);
     this.updateElvisSprite();
     this.updateAmbient(dt);
+    this.updateMinimap();
+    this.updateIdleHint(dt);
     this.highlightWASD();
 
     this.renderer.render(this.scene, this.camera);
@@ -1955,8 +2527,8 @@ const WardrobePreview = {
     this.cameraCenter = new THREE.Vector3(0, 0.88, 0);
     this.fitCamera();
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 

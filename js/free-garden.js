@@ -37,6 +37,7 @@ function exitFreeGardenToHub() {
   if (freeBouquetSession.length > 0) {
     gameState.vaseBouquet = [...freeBouquetSession];
     saveState(gameState);
+    addDiarySticker('free-garden');
     showToast(`Букет из ${freeBouquetSession.length} цветов в вазе! 💐`);
   }
   Game3D.loadWorld('hub');

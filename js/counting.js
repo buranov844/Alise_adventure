@@ -83,6 +83,7 @@ function showCountingComplete(justFinished) {
   document.getElementById('counting-complete').classList.remove('hidden');
   if (justFinished && !gameState.countingCompleted) {
     gameState.countingCompleted = true;
+    addDiarySticker('counting');
     saveState(gameState);
   }
 }

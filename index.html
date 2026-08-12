@@ -8,13 +8,6 @@
 </head>
 <body>
   <div id="app">
-    <!-- Welcome screen -->
-    <section id="screen-start" class="overlay-screen start-screen">
-      <h1 class="start-title">Приключения Алиски ✨</h1>
-      <p class="start-sub">Ходи по комнате, собери букет в саду, посчитай за столом или собери свой букет у вазы на тумбе!</p>
-      <button id="btn-start" class="big-btn start-btn" type="button">Играть! 🎮</button>
-    </section>
-
     <!-- 3D world canvas -->
     <div id="game3d-container"></div>
 
@@ -27,8 +20,17 @@
         <span class="star-icon">⭐</span>
         <span id="stars-count">0</span>
       </div>
-      <button id="sound-toggle" class="icon-btn" aria-label="Звук">🔊</button>
+      <div class="hud-actions">
+        <button id="btn-diary" class="icon-btn" aria-label="Дневник" title="Дневник наклеек">📔</button>
+        <button id="sound-toggle" class="icon-btn" aria-label="Звук">🔊</button>
+      </div>
     </header>
+
+    <!-- Mini-map -->
+    <canvas id="minimap" class="minimap" width="120" height="120" aria-label="Карта комнаты"></canvas>
+
+    <!-- Idle hint arrow -->
+    <div id="idle-hint" class="idle-hint hidden" aria-hidden="true">👇</div>
 
     <!-- On-screen D-pad + WASD -->
     <div id="dpad" class="dpad" aria-label="Управление">
@@ -56,10 +58,11 @@
     <!-- Garden bouquet progress -->
     <div id="bouquet-hud" class="bouquet-hud hidden">
       <p class="bouquet-hud-title">🎯 Собери букет</p>
+      <p id="garden-round-label" class="bouquet-hud-round">Букет №1</p>
       <div class="bouquet-hud-rows">
-        <span class="bouquet-row">🌼 Ромашки <b id="count-daisy">0</b>/3</span>
-        <span class="bouquet-row">🌷 Тюльпаны <b id="count-tulip">0</b>/2</span>
-        <span class="bouquet-row">🌻 Подсолнух <b id="count-sunflower">0</b>/1</span>
+        <span class="bouquet-row">🌼 Ромашки <b id="count-daisy">0</b>/<span id="goal-daisy">3</span></span>
+        <span class="bouquet-row">🌷 Тюльпаны <b id="count-tulip">0</b>/<span id="goal-tulip">2</span></span>
+        <span class="bouquet-row">🌻 Подсолнух <b id="count-sunflower">0</b>/<span id="goal-sunflower">1</span></span>
       </div>
     </div>
 
@@ -112,6 +115,89 @@
       </div>
     </section>
 
+    <!-- Swat insects mini-game -->
+    <section id="screen-swat" class="overlay-screen hidden">
+      <button id="btn-swat-home" class="back-btn" type="button">← В комнату</button>
+      <div id="swat-play">
+        <h1 class="screen-title">🪰 Ловим насекомых!</h1>
+        <p class="swat-score-line">Баллы: <b id="swat-score">0</b> / 20</p>
+        <p class="swat-hint">Бей 🪰 🐝 🦟 — не трогай 🦋 и 🐞! <kbd>Пробел</kbd> — удар мухобойкой</p>
+        <div id="swat-arena" class="swat-arena" aria-label="Поле с насекомыми">
+          <div id="swat-swatter" class="swat-swatter" aria-hidden="true">🏓</div>
+        </div>
+        <button id="btn-swat-swat" class="big-btn swat-swat-btn" type="button">Удар! 🏓</button>
+        <div id="swat-feedback" class="swat-feedback hidden" role="status"></div>
+      </div>
+      <div id="swat-complete" class="swat-complete hidden">
+        <p class="celebration">20 баллов! Отличная охота! 🎉</p>
+        <p id="swat-complete-sub" class="swat-complete-sub">Ты молодец!</p>
+        <button id="btn-swat-replay" class="big-btn" type="button">Играть ещё раз 🔄</button>
+        <button id="btn-swat-done-home" class="big-btn" type="button">В комнату 🏠</button>
+      </div>
+    </section>
+
+    <!-- Rainbow colors mini-game -->
+    <section id="screen-rainbow" class="overlay-screen hidden">
+      <button id="btn-rainbow-home" class="back-btn" type="button">← В комнату</button>
+      <div id="rainbow-play">
+        <h1 class="screen-title">🌈 Радужные цвета!</h1>
+        <p id="rainbow-progress" class="counting-progress">Раунд 1 из 8</p>
+        <p id="rainbow-prompt" class="counting-prompt">Найди цвет!</p>
+        <div id="rainbow-choices" class="rainbow-choices"></div>
+        <div id="rainbow-feedback" class="counting-feedback hidden" role="status"></div>
+      </div>
+      <div id="rainbow-complete" class="counting-complete hidden">
+        <p class="celebration">Все цвета найдены! 🌈</p>
+        <p id="rainbow-complete-sub" class="counting-complete-sub">Молодец!</p>
+        <button id="btn-rainbow-replay" class="big-btn" type="button">Играть ещё 🔄</button>
+        <button id="btn-rainbow-done-home" class="big-btn" type="button">В комнату 🏠</button>
+      </div>
+    </section>
+
+    <!-- Cloud catch mini-game -->
+    <section id="screen-cloud" class="overlay-screen hidden">
+      <button id="btn-cloud-home" class="back-btn" type="button">← В комнату</button>
+      <div id="cloud-play">
+        <h1 class="screen-title">☁️ Ловим облака!</h1>
+        <p class="swat-score-line">Поймано: <b id="cloud-score">0</b> / 15</p>
+        <p class="swat-hint">Нажимай на облачка, пока они не уплыли!</p>
+        <div id="cloud-arena" class="cloud-arena" aria-label="Небо с облаками"></div>
+      </div>
+      <div id="cloud-complete" class="counting-complete hidden">
+        <p class="celebration">Облака пойманы! ☁️</p>
+        <p id="cloud-complete-sub" class="counting-complete-sub">Молодец!</p>
+        <button id="btn-cloud-replay" class="big-btn" type="button">Играть ещё 🔄</button>
+        <button id="btn-cloud-done-home" class="big-btn" type="button">В комнату 🏠</button>
+      </div>
+    </section>
+
+    <!-- Rocket space mini-game -->
+    <section id="screen-rocket" class="overlay-screen hidden">
+      <button id="btn-rocket-home" class="back-btn" type="button">← В комнату</button>
+      <div id="rocket-play">
+        <h1 class="screen-title">🚀 Космическая ракета!</h1>
+        <p class="swat-score-line">Звёзды: <b id="rocket-score">0</b> / 10</p>
+        <p class="swat-hint"><kbd>WASD</kbd> или стрелки — летай к ⭐</p>
+        <div id="rocket-arena" class="rocket-arena" aria-label="Космос">
+          <span id="rocket-ship" class="rocket-ship">🚀</span>
+        </div>
+      </div>
+      <div id="rocket-complete" class="counting-complete hidden">
+        <p class="celebration">Космос покорён! 🚀</p>
+        <p id="rocket-complete-sub" class="counting-complete-sub">Молодец!</p>
+        <button id="btn-rocket-replay" class="big-btn" type="button">Играть ещё 🔄</button>
+        <button id="btn-rocket-done-home" class="big-btn" type="button">В комнату 🏠</button>
+      </div>
+    </section>
+
+    <!-- Sticker diary -->
+    <section id="screen-diary" class="overlay-screen hidden">
+      <button id="btn-diary-home" class="back-btn" type="button">← Назад</button>
+      <h1 class="screen-title">📔 Дневник приключений</h1>
+      <p class="diary-sub">Наклеек: <b id="diary-count">0</b> / 8</p>
+      <div id="diary-stickers" class="diary-grid"></div>
+    </section>
+
     <!-- Gift overlay -->
     <section id="screen-gift" class="overlay-screen hidden">
       <h1 class="screen-title">Кому подарить?</h1>
@@ -141,6 +227,14 @@
       <button id="btn-home-after-gift" class="big-btn hidden">В комнату 🏠</button>
     </section>
 
+    <!-- Welcome screen — последний слой, поверх всего -->
+    <section id="screen-start" class="overlay-screen start-screen">
+      <h1 class="start-title">Приключения Алиски ✨</h1>
+      <p class="start-sub">Ходи по комнате, кати на 🚲 велосипеде, собери букет, посчитай за столом и играй в мини-игры!</p>
+      <p class="start-hint">Нажми кнопку, <kbd>Enter</kbd> или <kbd>Пробел</kbd></p>
+      <button id="btn-start" class="big-btn start-btn" type="button">Играть! 🎮</button>
+    </section>
+
     <div id="toast" class="toast hidden" role="status"></div>
   </div>
 
@@ -150,6 +244,12 @@
   <script src="js/garden.js"></script>
   <script src="js/free-garden.js"></script>
   <script src="js/counting.js"></script>
+  <script src="js/swat.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/diary.js"></script>
+  <script src="js/rainbow.js"></script>
+  <script src="js/cloud.js"></script>
+  <script src="js/rocket.js"></script>
   <script src="js/engine3d.js"></script>
   <script src="js/main.js"></script>
 </body>

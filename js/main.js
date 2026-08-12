@@ -126,6 +126,9 @@ function showOverlay(name) {
 }
 
 function hideOverlay(name) {
+  if (name === 'swat' && typeof stopSwatSession === 'function') stopSwatSession();
+  if (name === 'cloud' && typeof stopCloudSession === 'function') stopCloudSession();
+  if (name === 'rocket' && typeof stopRocketSession === 'function') stopRocketSession();
   document.getElementById(`screen-${name}`).classList.add('hidden');
   if (name === 'wardrobe' && typeof WardrobePreview !== 'undefined') WardrobePreview.stop();
   document.getElementById('controls-hint').classList.remove('hidden');
@@ -145,6 +148,32 @@ function updateStarsDisplay() {
   document.getElementById('stars-count').textContent = gameState.stars;
 }
 
+function flyStarBurst(amount) {
+  const hud = document.querySelector('.stars-display');
+  if (!hud) return;
+  for (let i = 0; i < Math.min(amount, 4); i++) {
+    const el = document.createElement('span');
+    el.className = 'star-fly';
+    el.textContent = '⭐';
+    el.style.left = `${40 + Math.random() * 20}%`;
+    el.style.top = `${45 + Math.random() * 10}%`;
+    document.getElementById('app').appendChild(el);
+    requestAnimationFrame(() => {
+      const rect = hud.getBoundingClientRect();
+      el.style.left = `${rect.left + rect.width / 2}px`;
+      el.style.top = `${rect.top + rect.height / 2}px`;
+      el.style.opacity = '0';
+      el.style.transform = 'scale(0.5)';
+    });
+    setTimeout(() => el.remove(), 900);
+  }
+}
+
+function onStarsAdded(amount) {
+  updateStarsDisplay();
+  flyStarBurst(amount);
+}
+
 function initNavigation() {
   document.querySelectorAll('.back-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -158,27 +187,76 @@ function initNavigation() {
     saveState(gameState);
     document.getElementById('sound-toggle').textContent = gameState.soundOn ? '🔊' : '🔇';
     if (gameState.soundOn) playClick();
+    else if (typeof stopAmbient === 'function') stopAmbient();
   });
 }
 
+function startGameFromMenu() {
+  const startScreen = document.getElementById('screen-start');
+  if (!startScreen || startScreen.classList.contains('hidden')) return;
+
+  playSuccess();
+  startScreen.classList.add('hidden');
+  document.getElementById('dpad').classList.remove('hidden');
+  document.getElementById('controls-hint').classList.remove('hidden');
+
+  try {
+    if (!Game3D.renderer) startGame3D();
+    resumeWorld();
+  } catch (err) {
+    console.error('Game start failed:', err);
+    showToast('Не удалось запустить игру — обнови страницу');
+  }
+}
+
 function init() {
+  initStartScreen();
+
   updateStarsDisplay();
   updateAliseAppearance();
   initWardrobeTabs();
   initGiftScreen();
   initCountingGame();
+  initSwatGame();
+  initRainbowGame();
+  initCloudGame();
+  initRocketGame();
+  initDiary();
   initNavigation();
-  initStartScreen();
   document.getElementById('sound-toggle').textContent = gameState.soundOn ? '🔊' : '🔇';
-  startGame3D();
-  pauseWorld();
+
+  try {
+    startGame3D();
+    pauseWorld();
+  } catch (err) {
+    console.error('Game init failed:', err);
+  }
+
+  document.getElementById('dpad').classList.add('hidden');
+  document.getElementById('controls-hint').classList.add('hidden');
 }
 
 function initStartScreen() {
-  document.getElementById('btn-start').addEventListener('click', () => {
-    playSuccess();
-    document.getElementById('screen-start').classList.add('hidden');
-    resumeWorld();
+  const btn = document.getElementById('btn-start');
+  const screen = document.getElementById('screen-start');
+  if (!btn || !screen) return;
+
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    startGameFromMenu();
+  });
+
+  btn.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    startGameFromMenu();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (screen.classList.contains('hidden')) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      startGameFromMenu();
+    }
   });
 }
 

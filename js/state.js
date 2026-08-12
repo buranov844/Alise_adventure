@@ -1,15 +1,40 @@
 const STORAGE_KEY = 'alise-adventure-v1';
 
+const SWAT_UNLOCK_STARS = 6;
+const SWAT_TARGET_SCORE = 20;
+const SWAT_STAR_REWARD = 2;
+
+const RAINBOW_UNLOCK_STARS = 4;
+const CLOUD_UNLOCK_STARS = 8;
+const ROCKET_UNLOCK_STARS = 12;
+
 const DEFAULT_STATE = {
   stars: 0,
   hat: 'flower-crown',
   accessory: 'backpack',
   unlockedItems: ['flower-crown', 'panama', 'backpack'],
   gardenCompleted: false,
+  gardenQuestIndex: 1,
+  gardenGoals: null,
+  gardenCounts: { daisy: 0, tulip: 0, sunflower: 0 },
+  gardenBouquetReady: false,
   countingTask: 0,
   countingCompleted: false,
   countingStarsMilestone: 0,
+  swatUnlocked: false,
+  swatScore: 0,
+  swatCompleted: false,
+  rainbowUnlocked: false,
+  rainbowScore: 0,
+  rainbowCompleted: false,
+  cloudUnlocked: false,
+  cloudScore: 0,
+  cloudCompleted: false,
+  rocketUnlocked: false,
+  rocketScore: 0,
+  rocketCompleted: false,
   vaseBouquet: [],
+  diaryStickers: [],
   soundOn: true,
 };
 
@@ -51,12 +76,23 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_STATE, unlockedItems: [...DEFAULT_STATE.unlockedItems] };
     const parsed = JSON.parse(raw);
-    return {
+    const merged = {
       ...DEFAULT_STATE,
       ...parsed,
       unlockedItems: parsed.unlockedItems || [...DEFAULT_STATE.unlockedItems],
       vaseBouquet: Array.isArray(parsed.vaseBouquet) ? [...parsed.vaseBouquet] : [],
+      gardenCounts: parsed.gardenCounts
+        ? { daisy: 0, tulip: 0, sunflower: 0, ...parsed.gardenCounts }
+        : { daisy: 0, tulip: 0, sunflower: 0 },
+      gardenGoals: parsed.gardenGoals || null,
+      swatScore: typeof parsed.swatScore === 'number' ? parsed.swatScore : 0,
+      diaryStickers: Array.isArray(parsed.diaryStickers) ? [...parsed.diaryStickers] : [],
     };
+    if (merged.stars >= SWAT_UNLOCK_STARS) merged.swatUnlocked = true;
+    if (merged.stars >= RAINBOW_UNLOCK_STARS) merged.rainbowUnlocked = true;
+    if (merged.stars >= CLOUD_UNLOCK_STARS) merged.cloudUnlocked = true;
+    if (merged.stars >= ROCKET_UNLOCK_STARS) merged.rocketUnlocked = true;
+    return merged;
   } catch {
     return { ...DEFAULT_STATE, unlockedItems: [...DEFAULT_STATE.unlockedItems] };
   }
@@ -87,6 +123,27 @@ function unlockItem(state, id) {
 
 function addStars(state, amount) {
   state.stars += amount;
+  if (state.stars >= SWAT_UNLOCK_STARS) state.swatUnlocked = true;
+  if (state.stars >= RAINBOW_UNLOCK_STARS) state.rainbowUnlocked = true;
+  if (state.stars >= CLOUD_UNLOCK_STARS) state.cloudUnlocked = true;
+  if (state.stars >= ROCKET_UNLOCK_STARS) state.rocketUnlocked = true;
+  if (typeof onStarsAdded === 'function') onStarsAdded(amount);
+}
+
+function isRainbowUnlocked(state) {
+  return !!(state.rainbowUnlocked || state.stars >= RAINBOW_UNLOCK_STARS);
+}
+
+function isCloudUnlocked(state) {
+  return !!(state.cloudUnlocked || state.stars >= CLOUD_UNLOCK_STARS);
+}
+
+function isRocketUnlocked(state) {
+  return !!(state.rocketUnlocked || state.stars >= ROCKET_UNLOCK_STARS);
+}
+
+function isSwatUnlocked(state) {
+  return !!(state.swatUnlocked || state.stars >= SWAT_UNLOCK_STARS);
 }
 
 function renderItemEmoji(type, id) {
